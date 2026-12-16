@@ -534,7 +534,7 @@ const Avatar = (() => {
     s.fingers.forEach((f) => f.chain.slice(0, 3).forEach((b) => b.quaternion.copy(poseMap.get(b))));
   }
 
-  function updateRig() {
+  function updateRig(dt) {
     const { sides, rest, idle, prev } = rig;
     const slotL = A.SLOT_L_TO === "Left" ? "Left" : "Right";
     const slotR = slotL === "Left" ? "Right" : "Left";
@@ -551,8 +551,14 @@ const Avatar = (() => {
     if (activeR) solveSide(sides[slotR], target.r);
 
     // نعومة الحركة (الرجوع للوضع المسترخي أهدى شوية عشان الإيد ما تنطّش فجأة)
+    // ★ التنعيم مربوط بالوقت اللي عدّى مش بعدد الفريمات:
+    //   قبل كده على شاشة ١٢٠ هرتز كان بيبقى أسرع مرتين، والإيد كانت بتفضل جارية ورا الهدف وتبان مطاطة.
+    const TAU = A.SMOOTH_TAU || 0.07;
+    const step = Math.max(0.001, dt || 0.016);
+    const kOn = 1 - Math.exp(-step / TAU);
+    const kOff = 1 - Math.exp(-step / (TAU * 2.2));
     const smoothSide = (s, active) => {
-      const k = active ? A.SMOOTH : Math.min(A.SMOOTH, 0.16);
+      const k = active ? kOn : Math.min(kOff, 0.5);
       const list = [s.arm, s.fore, s.hand];
       s.fingers.forEach((f) => list.push(f.chain[0], f.chain[1], f.chain[2]));
       list.forEach((b) => {
@@ -579,12 +585,14 @@ const Avatar = (() => {
     camera.lookAt(0, cy, 0);
   }
 
-  function loop() {
+  function loop(now) {
     raf = requestAnimationFrame(loop);
+    const dt = loop.last ? Math.min(0.05, Math.max(0.001, (now - loop.last) / 1000)) : 0.016;
+    loop.last = now;
     if (!rig || !box) return;
     if ((W < 4 || H < 4) && box.offsetWidth >= 4 && box.offsetHeight >= 4) resize();
     if (box.offsetWidth < 2 || box.offsetHeight < 2) return;
-    try { updateRig(); } catch (e) { if (!loop.warned) { loop.warned = true; console.error("[Avatar] updateRig", e); } }
+    try { updateRig(dt); } catch (e) { if (!loop.warned) { loop.warned = true; console.error("[Avatar] updateRig", e); } }
     updateCamera();
     renderer.render(scene, camera);
   }
@@ -633,6 +641,26 @@ const Avatar = (() => {
     return out;
   }
 
+  // انتقال ناعم من آخر وضع لأول فريم في الإشارة اللي بعدها (بدل القفزة)
+  async function blendFrames(from, to, ms, my) {
+    if (!from || !to) return;
+    const t0 = performance.now();
+    await new Promise((res) => {
+      const step = (now) => {
+        if (my !== token) return res();
+        const f = Math.min(1, (now - t0) / Math.max(1, ms));
+        const e = f * f * (3 - 2 * f);
+        const out = {};
+        ["l", "r"].forEach((k) => {
+          out[k] = from[k] && to[k] ? lerpHand(from[k], to[k], e) : e < 0.5 ? from[k] : to[k];
+        });
+        applyFrameToModel(out);
+        if (f < 1) requestAnimationFrame(step); else res();
+      };
+      requestAnimationFrame(step);
+    });
+  }
+
   // clips: [{ frames, fps }]   opts: { speed, onWord(i), onDone() }
   async function play(clips, opts) {
     const o = opts || {}, speed = o.speed || 1, my = ++token;
@@ -643,12 +671,16 @@ const Avatar = (() => {
       if (my !== token) return;
     }
     if (W < 4 || H < 4) resize();
+    let last = null; // آخر فريم اتعرض، عشان الانتقال يبقى ناعم
     for (let ci = 0; ci < clips.length; ci++) {
       if (my !== token) return;
       const clip = clips[ci];
       if (!clip || !Array.isArray(clip.frames) || !clip.frames.length) continue;
       const n = clip.frames.length, fps = clip.fps || C.DEFAULT_FPS;
       if (o.onWord) o.onWord(ci);
+      // ★ بدل ما الإيد تنط من آخر وضع لأول فريم في الإشارة الجديدة، بنعمل blend قصير
+      if (last) await blendFrames(last, clip.frames[0], 140 / speed, my);
+      if (my !== token) return;
       const dur = Math.max(1, ((n - 1) / fps) * 1000 / speed);
       await new Promise((res) => {
         let t0 = null;
@@ -656,14 +688,15 @@ const Avatar = (() => {
           if (my !== token) return res();
           if (t0 === null) t0 = now;
           const t = Math.max(0, Math.min(1, (now - t0) / dur));
-          applyFrameToModel(frameAt(clip.frames, t * (n - 1)));
+          last = frameAt(clip.frames, t * (n - 1));
+          applyFrameToModel(last);
           if (t < 1) requestAnimationFrame(step); else res();
         };
         requestAnimationFrame(step);
       });
-      await sleep(250 / speed);
+      await sleep(80 / speed);
     }
-    if (my === token) { playing = false; if (o.onDone) o.onDone(); }
+    if (my === token) { applyFrameToModel(null); playing = false; if (o.onDone) o.onDone(); }
   }
 
   function stop() { token++; playing = false; }

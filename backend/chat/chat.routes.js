@@ -22,12 +22,18 @@ function msgOut(m, myId) {
     chatId: String(mine ? m.to : m.from),
     sender: mine ? "me" : "them",
     type: m.type,
-    text: m.text,
-    dataUrl: m.dataUrl,
+    text: m.deleted ? "" : m.text,
+    dataUrl: m.deleted ? "" : m.dataUrl,
     expired: !!m.expired,
     duration: m.duration,
     time: new Date(m.createdAt).getTime(),
     read: mine ? m.read : true,
+    // ===== إضافات =====
+    deleted: !!m.deleted,
+    editedAt: m.editedAt ? new Date(m.editedAt).getTime() : null,
+    reactions: Array.isArray(m.reactions)
+      ? m.reactions.filter((r) => r && r.emoji).map((r) => ({ emoji: r.emoji, mine: String(r.by) === String(myId) }))
+      : [],
   };
 }
 
@@ -122,6 +128,8 @@ router.get("/messages/:userId", async (req, res) => {
       // الجديد + أي صورة اتمسحت أو اترفعت تاني من وقت آخر تحديث
       const changed = [{ _id: { $gt: after } }];
       if (since > 0) {
+        // أي تعديل أو حذف أو ريأكشن بيحرّك updatedAt، فبنرجّع الرسالة المعدّلة كمان
+        changed.push({ updatedAt: { $gt: new Date(since) } });
         changed.push({ mediaUpdatedAt: { $gt: new Date(since) } });
         changed.push({ from: me, readAt: { $gt: new Date(since - 5000) } }); // رسايلي اللي اتقرأت
       }
@@ -210,6 +218,88 @@ router.put("/messages/:id/image", async (req, res) => {
     console.error("reupload error:", err.message);
     res.status(500).json({ message: "تعذّرت إعادة الرفع" });
   }
+});
+
+// ============================================================
+//  إضافات: تعديل / حذف / ريأكشن / مؤشر الكتابة
+// ============================================================
+
+// تأكيد إن المستخدم طرف في المحادثة
+function isParty(m, me) {
+  return String(m.from) === String(me) || String(m.to) === String(me);
+}
+
+// تعديل رسالة نصية (المرسل بس)
+router.patch("/messages/:id", async (req, res) => {
+  try {
+    if (!isId(req.params.id)) return res.status(404).json({ message: "غير موجود" });
+    const text = String((req.body && req.body.text) || "").trim();
+    if (!text) return res.status(400).json({ message: "الرسالة فاضية" });
+    const msg = await Message.findById(req.params.id);
+    if (!msg) return res.status(404).json({ message: "غير موجود" });
+    if (String(msg.from) !== String(req.user._id)) return res.status(403).json({ message: "المرسل بس يقدر يعدّل" });
+    if (msg.deleted) return res.status(400).json({ message: "الرسالة محذوفة" });
+    if (msg.type !== "text") return res.status(400).json({ message: "النصوص بس اللي تتعدّل" });
+    msg.text = text.slice(0, 2000);
+    msg.editedAt = new Date();
+    await msg.save();
+    res.json({ message: msgOut(msg.toObject(), req.user._id) });
+  } catch (e) {
+    console.error("edit error:", e.message);
+    res.status(500).json({ message: "تعذّر التعديل" });
+  }
+});
+
+// حذف رسالة للطرفين (بنمسح المحتوى ونسيب أثر في المحادثة)
+router.delete("/messages/:id", async (req, res) => {
+  try {
+    if (!isId(req.params.id)) return res.status(404).json({ message: "غير موجود" });
+    const msg = await Message.findById(req.params.id);
+    if (!msg) return res.status(404).json({ message: "غير موجود" });
+    if (String(msg.from) !== String(req.user._id)) return res.status(403).json({ message: "المرسل بس يقدر يحذف" });
+    msg.deleted = true;
+    msg.deletedAt = new Date();
+    msg.text = "";
+    msg.dataUrl = "";
+    msg.reactions = [];
+    await msg.save();
+    res.json({ message: msgOut(msg.toObject(), req.user._id) });
+  } catch (e) {
+    console.error("delete error:", e.message);
+    res.status(500).json({ message: "تعذّر الحذف" });
+  }
+});
+
+// ريأكشن: إضافة أو تغيير أو إزالة (لو بعتّي نفس الإيموجي بيرجع يزيحه)
+router.post("/messages/:id/react", async (req, res) => {
+  try {
+    if (!isId(req.params.id)) return res.status(404).json({ message: "غير موجود" });
+    const emoji = String((req.body && req.body.emoji) || "").slice(0, 8);
+    const msg = await Message.findById(req.params.id);
+    if (!msg) return res.status(404).json({ message: "غير موجود" });
+    if (!isParty(msg, req.user._id)) return res.status(403).json({ message: "مش من حقك" });
+    const me = String(req.user._id);
+    const already = (msg.reactions || []).find((r) => String(r.by) === me);
+    msg.reactions = (msg.reactions || []).filter((r) => String(r.by) !== me);
+    if (emoji && !(already && already.emoji === emoji)) msg.reactions.push({ by: req.user._id, emoji });
+    msg.markModified("reactions");
+    await msg.save();
+    res.json({ message: msgOut(msg.toObject(), req.user._id) });
+  } catch (e) {
+    console.error("react error:", e.message);
+    res.status(500).json({ message: "تعذّر إضافة الريأكشن" });
+  }
+});
+
+// مؤشر "بيكتب..." — في الذاكرة، مش محتاج قاعدة بيانات
+const typingMap = new Map();
+router.post("/typing/:userId", (req, res) => {
+  if (isId(req.params.userId)) typingMap.set(String(req.user._id) + ":" + req.params.userId, Date.now());
+  res.json({ ok: true });
+});
+router.get("/typing/:userId", (req, res) => {
+  const at = typingMap.get(req.params.userId + ":" + String(req.user._id)) || 0;
+  res.json({ typing: Date.now() - at < 4000 });
 });
 
 module.exports = router;

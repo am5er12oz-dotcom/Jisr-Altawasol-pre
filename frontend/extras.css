@@ -1,0 +1,155 @@
+/* ============================================================
+   extras.css — ريأكشن / قائمة الرسالة / إيموجي / عبارات سريعة /
+   مؤشر الكتابة / وميض التنبيه
+   ============================================================ */
+
+/* ---- رسالة محذوفة ---- */
+.msg-deleted {
+  font-style: italic;
+  opacity: .65;
+  font-size: .92em;
+}
+
+/* ---- "تم التعديل" ---- */
+.msg .edited {
+  font-size: .68em;
+  opacity: .6;
+  margin-inline-start: 6px;
+}
+
+/* ---- ريأكشنات تحت الفقاعة ---- */
+.msg-reactions {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.msg-reactions .rx {
+  font-size: .82em;
+  background: rgba(0, 0, 0, .08);
+  border-radius: 999px;
+  padding: 1px 7px;
+  line-height: 1.6;
+}
+.msg-reactions .rx.mine {
+  background: rgba(59, 165, 198, .25);
+  outline: 1px solid rgba(59, 165, 198, .55);
+}
+
+/* ---- قائمة الرسالة (ضغطة طويلة) ---- */
+.msg-menu {
+  position: fixed;
+  z-index: 9999;
+  min-width: 190px;
+  background: #fff;
+  color: #22305F;
+  border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .22);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.msg-menu-emojis {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(0, 0, 0, .08);
+  margin-bottom: 4px;
+}
+.msg-menu-emojis button {
+  background: none;
+  border: 0;
+  font-size: 1.35rem;
+  line-height: 1;
+  padding: 4px 5px;
+  cursor: pointer;
+  border-radius: 8px;
+}
+.msg-menu-emojis button:hover { background: rgba(0, 0, 0, .07); }
+.msg-menu-item {
+  background: none;
+  border: 0;
+  text-align: start;
+  padding: 9px 10px;
+  font: inherit;
+  font-size: .95rem;
+  border-radius: 9px;
+  cursor: pointer;
+  color: inherit;
+}
+.msg-menu-item:hover { background: rgba(0, 0, 0, .06); }
+.msg-menu-item.danger { color: #c0392b; }
+
+/* ---- لوحة الإيموجي / العبارات السريعة ---- */
+.x-panel {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(42px, 1fr));
+  gap: 4px;
+  padding: 8px;
+  max-height: 190px;
+  overflow-y: auto;
+  background: rgba(255, 255, 255, .96);
+  border-radius: 14px 14px 0 0;
+  box-shadow: 0 -6px 18px rgba(0, 0, 0, .08);
+}
+.x-panel[hidden] { display: none; }
+.x-panel button {
+  background: none;
+  border: 0;
+  font-size: 1.3rem;
+  padding: 6px 0;
+  cursor: pointer;
+  border-radius: 8px;
+}
+.x-panel button:hover { background: rgba(0, 0, 0, .06); }
+.x-panel .quick-item {
+  grid-column: 1 / -1;
+  text-align: start;
+  font-size: .95rem;
+  padding: 10px;
+  color: #22305F;
+}
+
+/* ---- مؤشر "بيكتب..." ---- */
+.header-sub.typing {
+  color: #3BA5C6;
+  font-weight: 700;
+}
+
+/* ---- وميض الشاشة عند وصول رسالة ---- */
+@keyframes jisr-flash {
+  0%   { box-shadow: inset 0 0 0 0 rgba(59, 165, 198, 0); }
+  25%  { box-shadow: inset 0 0 0 10px rgba(59, 165, 198, .75); }
+  100% { box-shadow: inset 0 0 0 0 rgba(59, 165, 198, 0); }
+}
+body.flash::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10000;
+  animation: jisr-flash .5s ease-out;
+}
+
+/* ---- شرايط العبارات السريعة (شاشة الأصم) ---- */
+.quick-strip {
+  display: flex;
+  gap: 6px;
+  padding: 6px 10px 2px;
+  overflow-x: auto;
+}
+.quick-strip button {
+  flex: 0 0 auto;
+  background: rgba(59, 165, 198, .12);
+  border: 1px solid rgba(59, 165, 198, .35);
+  color: #22305F;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: .88rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.quick-strip button:hover { background: rgba(59, 165, 198, .22); }

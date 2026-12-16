@@ -2,7 +2,9 @@
 // الإحداثيات بتتاخد بنفس طريقة تسجيل الإشارات، والمقارنة بتتم على السيرفر من قاعدة البيانات.
 const SignRecognizer = (() => {
   const C = SIGN_CONFIG;
-  const GAP_MS = 66;                      // لقطة كل 66 ملي ثانية
+  const GAP_MS = 40;                      // لقطة كل 40 ملي ثانية (٢٥ فريم/ثانية بدل ١٥)
+  const HOLD_MS = 220;                    // سكون الإيد ٢٢٠ مللي = نهاية الإشارة (مش لازم الإيد تختفي)
+  const MOVE_EPS = 0.006;                 // أقل حركة معتبرة للرسغ بين فريمين (من 0 لـ 1)
   const KEEP = [0, 11, 12, 13, 14, 15, 16]; // الأنف، الكتفين، الكوعين، الرسغين
   let models = null, loading = null, stream = null;
   let finishFn = null, cancelled = false;
@@ -121,6 +123,7 @@ const SignRecognizer = (() => {
     return new Promise((resolve) => {
       const words = [];
       let seg = [], lastHand = 0, signed = false, running = true, lastVT = -1, lastSaved = -1000;
+      let lastMove = 0;
       let faceKeep = null;
       const startedAt = performance.now();
       cancelled = false;
@@ -186,7 +189,14 @@ const SignRecognizer = (() => {
                 }
               } catch (e) { /* الوجه اختياري */ }
               if (faceKeep && now - faceKeep.time <= 700) F = faceFrame(faceKeep.L, ar);
-              seg.push({ t: Math.round(now - startedAt), hands: handsSnapshot(hres, F, ar), pose: poseSnapshot(poseRes, ar) });
+              const fr = { t: Math.round(now - startedAt), hands: handsSnapshot(hres, F, ar), pose: poseSnapshot(poseRes, ar) };
+              const prev = seg[seg.length - 1];
+              const moved = prev ? wristMotion(prev, fr) : 1;
+              seg.push(fr);
+              if (seg.length === 1 || moved > MOVE_EPS) lastMove = now;
+              // ★ نهاية الإشارة لما الإيد تسكن، مش لما تختفي من الكادر:
+              //   لو فضلت مرفوعة بين كلمتين كانوا بيتحولوا لسيكوينس واحد ويتقطعوا في مكان غلط.
+              if (seg.length >= C.MIN_FRAMES && now - lastMove > HOLD_MS) closeSeg();
             }
             if (seg.length >= C.MIN_FRAMES) signed = true;
             if (o.onStatus) o.onStatus({ state: "signing" });

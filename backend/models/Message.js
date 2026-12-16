@@ -21,6 +21,19 @@ const messageSchema = new mongoose.Schema(
     restoredAt: { type: Date },
     // حجم الرسالة بالبايت — بنستخدمه في التنظيف التلقائي
     size: { type: Number, default: 0 },
+    // ===== إضافات: ريأكشن / تعديل / حذف =====
+    // ريأكشن واحد لكل شخص على الرسالة (زي واتساب)
+    reactions: [
+      {
+        _id: false,
+        by: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+        emoji: { type: String, default: "" },
+      },
+    ],
+    // حذف للطرفين: بنسيب أثر الرسالة في المحادثة بدل ما نمسحها
+    deleted: { type: Boolean, default: false },
+    deletedAt: { type: Date },
+    editedAt: { type: Date },
   },
   { timestamps: true }
 );
