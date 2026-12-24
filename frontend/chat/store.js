@@ -114,8 +114,15 @@ const ChatStore = (() => {
       if (i < 0) {
         list.push(m);
         changed = true;
-      } else if (list[i].expired !== m.expired || list[i].dataUrl !== m.dataUrl || list[i].read !== m.read) {
-        list[i] = m; // الصورة اتمسحت أو اترفعت تاني
+      } else if (
+        list[i].expired !== m.expired ||
+        list[i].dataUrl !== m.dataUrl ||
+        list[i].read !== m.read ||
+        list[i].deleted !== m.deleted ||
+        list[i].editedAt !== m.editedAt ||
+        JSON.stringify(list[i].reactions || []) !== JSON.stringify(m.reactions || [])
+      ) {
+        list[i] = m; // اتغيّرت: صورة/قراءة/تعديل/حذف/ريأكشن
         changed = true;
       }
     });
@@ -161,6 +168,43 @@ const ChatStore = (() => {
     merge(chatId, [d.message]);
     notify();
     return d.message;
+  }
+
+  // ---------- إضافات: تعديل / حذف / ريأكشن / مؤشر الكتابة ----------
+  async function editMessage(chatId, messageId, text) {
+    const d = await api("/messages/" + encodeURIComponent(messageId), { method: "PATCH", body: { text } });
+    merge(chatId, [d.message]);
+    notify();
+    return d.message;
+  }
+
+  async function deleteMessage(chatId, messageId) {
+    const d = await api("/messages/" + encodeURIComponent(messageId), { method: "DELETE" });
+    merge(chatId, [d.message]);
+    notify();
+    return d.message;
+  }
+
+  async function reactTo(chatId, messageId, emoji) {
+    const d = await api("/messages/" + encodeURIComponent(messageId) + "/react", { method: "POST", body: { emoji } });
+    merge(chatId, [d.message]);
+    notify();
+    return d.message;
+  }
+
+  let typingAt = 0;
+  function setTyping(chatId) {
+    const now = Date.now();
+    if (now - typingAt < 1500) return; // مش بنبعت أكتر من مرة كل ١.٥ ثانية
+    typingAt = now;
+    api("/typing/" + encodeURIComponent(chatId), { method: "POST" }).catch(() => {});
+  }
+
+  async function isTyping(chatId) {
+    try {
+      const d = await api("/typing/" + encodeURIComponent(chatId));
+      return !!d.typing;
+    } catch (e) { return false; }
   }
 
   // السيرفر بيعلّم الرسايل كمقروءة لما نفتح المحادثة
@@ -223,6 +267,7 @@ const ChatStore = (() => {
     ME, OTHER,
     getChats, getChat, loadChat, refreshChats, searchUsers,
     getMessages, syncMessages, addMessage, reuploadImage, markRead,
+    editMessage, deleteMessage, reactTo, setTyping, isTyping,
     updateChat, splitLinks, onChange, poll,
   };
 })();

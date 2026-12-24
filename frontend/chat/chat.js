@@ -85,6 +85,21 @@
   function buildMessage(m) {
     const wrap = document.createElement("div");
     wrap.className = "msg " + (m.sender === ChatStore.ME ? "mine" : "theirs");
+    wrap.dataset.id = m.id;
+    attachMenu(wrap, m);
+
+    // رسالة محذوفة: بنسيب أثرها في المحادثة
+    if (m.deleted) {
+      const gone = document.createElement("div");
+      gone.className = "msg-deleted";
+      gone.textContent = "🚫 تم حذف هذه الرسالة";
+      wrap.appendChild(gone);
+      const t0 = document.createElement("span");
+      t0.className = "time";
+      t0.textContent = fmtClock(m.time);
+      wrap.appendChild(t0);
+      return wrap;
+    }
 
     if (m.type === "image" && m.expired) {
       // الصورة اتمسحت من السيرفر لتوفير المساحة — الرسالة فاضلة وتقدر تتعاد
@@ -144,6 +159,27 @@
         }
       });
       wrap.appendChild(t);
+    }
+
+    if (m.editedAt) {
+      const ed = document.createElement("span");
+      ed.className = "edited";
+      ed.textContent = "تم التعديل";
+      wrap.appendChild(ed);
+    }
+    if (Array.isArray(m.reactions) && m.reactions.length) {
+      const rx = document.createElement("div");
+      rx.className = "msg-reactions";
+      const counts = new Map();
+      m.reactions.forEach((r) => counts.set(r.emoji, (counts.get(r.emoji) || 0) + 1));
+      counts.forEach((n, em) => {
+        const chip = document.createElement("span");
+        const mine = m.reactions.some((r) => r.mine && r.emoji === em);
+        chip.className = "rx" + (mine ? " mine" : "");
+        chip.textContent = em + (n > 1 ? " " + n : "");
+        rx.appendChild(chip);
+      });
+      wrap.appendChild(rx);
     }
 
     const time = document.createElement("span");
@@ -222,6 +258,149 @@
   });
   sendBtn.addEventListener("click", sendText);
 
+  // ================== إضافات: ريأكشن / تعديل / حذف ==================
+  const QUICK_EMOJIS = ["❤️", "😂", "👍", "😮", "😢", "🙏"];
+  let menuEl = null;
+
+  function closeMenu() {
+    if (menuEl) { menuEl.remove(); menuEl = null; }
+  }
+  document.addEventListener("click", (e) => {
+    if (menuEl && !menuEl.contains(e.target)) closeMenu();
+  });
+
+  function openMenu(m, node) {
+    closeMenu();
+    const menu = document.createElement("div");
+    menu.className = "msg-menu";
+
+    const row = document.createElement("div");
+    row.className = "msg-menu-emojis";
+    QUICK_EMOJIS.forEach((em) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = em;
+      b.addEventListener("click", async () => {
+        closeMenu();
+        try { await ChatStore.reactTo(chatId, m.id, em); } catch (err) { alert("تعذّر إضافة الريأكشن"); }
+      });
+      row.appendChild(b);
+    });
+    menu.appendChild(row);
+
+    if (m.sender === ChatStore.ME && m.type === "text") {
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "msg-menu-item";
+      edit.textContent = "تعديل الرسالة";
+      edit.addEventListener("click", async () => {
+        closeMenu();
+        const next = prompt("عدّل الرسالة:", m.text);
+        if (next == null) return;
+        const t = next.trim();
+        if (!t || t === m.text) return;
+        try { await ChatStore.editMessage(chatId, m.id, t); } catch (err) { alert("تعذّر التعديل"); }
+      });
+      menu.appendChild(edit);
+    }
+    if (m.sender === ChatStore.ME) {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "msg-menu-item danger";
+      del.textContent = "حذف الرسالة";
+      del.addEventListener("click", async () => {
+        closeMenu();
+        if (!confirm("هتحذف الرسالة للطرفين. متأكد/ة؟")) return;
+        try { await ChatStore.deleteMessage(chatId, m.id); } catch (err) { alert("تعذّر الحذف"); }
+      });
+      menu.appendChild(del);
+    }
+
+    document.body.appendChild(menu);
+    const r = node.getBoundingClientRect();
+    menu.style.top = Math.max(8, Math.min(window.innerHeight - menu.offsetHeight - 8, r.bottom + 6)) + "px";
+    menu.style.left = Math.max(8, Math.min(window.innerWidth - menu.offsetWidth - 8, r.left)) + "px";
+    menuEl = menu;
+  }
+
+  // ضغطة طويلة (موبايل) أو كليك يمين (كمبيوتر) تفتح القائمة
+  function attachMenu(node, m) {
+    let timer = null, moved = false;
+    const clear = () => { if (timer) { clearTimeout(timer); timer = null; } };
+    node.addEventListener("pointerdown", () => {
+      moved = false;
+      clear();
+      timer = setTimeout(() => { if (!moved) openMenu(m, node); }, 450);
+    });
+    node.addEventListener("pointermove", () => { moved = true; clear(); });
+    node.addEventListener("pointerup", clear);
+    node.addEventListener("pointercancel", clear);
+    node.addEventListener("contextmenu", (e) => { e.preventDefault(); openMenu(m, node); });
+  }
+
+  // ================== إضافات: إيموجي وعبارات سريعة ==================
+  const emojiBtn = $("emojiBtn"), quickBtn = $("quickBtn");
+  const emojiPanel = $("emojiPanel"), quickPanel = $("quickPanel");
+  const EMOJI_SET = ["😀", "😂", "🥰", "😍", "😢", "😡", "👍", "👏", "🙏", "❤️", "🔥", "🎉", "✅", "❌", "⏰", "📷", "🖐️", "🤝", "💬", "🙂", "😮", "😴", "🍽️", "☕"];
+
+  if (emojiPanel) {
+    EMOJI_SET.forEach((em) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = em;
+      b.addEventListener("click", () => {
+        textInput.value += em;
+        updateButtons();
+        textInput.focus();
+      });
+      emojiPanel.appendChild(b);
+    });
+  }
+
+  const QUICK_PHRASES = ["ثانية واحدة", "مش فاهم، أعد من فضلك", "تمام", "أنا مش سامعك، اكتب/ي من فضلك"];
+  if (quickPanel) {
+    QUICK_PHRASES.forEach((q) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "quick-item";
+      b.textContent = q;
+      b.addEventListener("click", () => {
+        quickPanel.hidden = true;
+        safeSend({ type: "text", text: q });
+      });
+      quickPanel.appendChild(b);
+    });
+  }
+
+  function togglePanel(panel) {
+    if (!panel) return;
+    [emojiPanel, quickPanel].forEach((p) => { if (p && p !== panel) p.hidden = true; });
+    panel.hidden = !panel.hidden;
+  }
+  if (emojiBtn) emojiBtn.addEventListener("click", (e) => { e.stopPropagation(); togglePanel(emojiPanel); });
+  if (quickBtn) quickBtn.addEventListener("click", (e) => { e.stopPropagation(); togglePanel(quickPanel); });
+  document.addEventListener("click", (e) => {
+    if (emojiPanel && !emojiPanel.hidden && !emojiPanel.contains(e.target) && e.target !== emojiBtn) emojiPanel.hidden = true;
+    if (quickPanel && !quickPanel.hidden && !quickPanel.contains(e.target) && e.target !== quickBtn) quickPanel.hidden = true;
+  });
+
+  // ================== إضافات: مؤشر "بيكتب..." ==================
+  const headerSub = document.querySelector(".header-sub");
+  const DEFAULT_SUB = headerSub ? headerSub.textContent : "";
+  textInput.addEventListener("input", () => { try { ChatStore.setTyping(chatId); } catch (e) {} });
+  ChatStore.poll(async () => {
+    if (!headerSub) return;
+    let t = false;
+    try { t = await ChatStore.isTyping(chatId); } catch (e) {}
+    if (t) {
+      headerSub.textContent = "بيكتب…";
+      headerSub.classList.add("typing");
+    } else if (headerSub.classList.contains("typing")) {
+      headerSub.textContent = DEFAULT_SUB;
+      headerSub.classList.remove("typing");
+    }
+  }, 2500);
+
   // ---------- إرسال صورة ----------
   attachBtn.addEventListener("click", () => imageInput.click());
   imageInput.addEventListener("change", async () => {
@@ -297,6 +476,22 @@
   render();
   try { await ChatStore.syncMessages(chatId); } catch (e) {}
   messagesEl.scrollTop = messagesEl.scrollHeight;
+
+  // ================== إضافات: اهتزاز ووميض عند وصول رسالة ==================
+  // (الأصم مش بيسمع نغمة، فالتنبيه لازم يكون حسي)
+  const knownIds = new Set(ChatStore.getMessages(chatId).map((m) => m.id));
+  ChatStore.onChange(() => {
+    let fresh = false;
+    ChatStore.getMessages(chatId).forEach((m) => {
+      if (knownIds.has(m.id)) return;
+      knownIds.add(m.id);
+      if (m.sender !== ChatStore.ME) fresh = true;
+    });
+    if (!fresh || document.hidden) return;
+    try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (e) {}
+    document.body.classList.add("flash");
+    setTimeout(() => document.body.classList.remove("flash"), 500);
+  });
 
   // بنسأل السيرفر كل ثانيتين عن رسايل جديدة
   ChatStore.poll(() => ChatStore.syncMessages(chatId), 2000);

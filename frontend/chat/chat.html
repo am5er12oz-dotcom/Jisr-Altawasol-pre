@@ -22,6 +22,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/chat/chat-theme.css?v=4">
 <link rel="stylesheet" href="/chat/room.css?v=4">
+<link rel="stylesheet" href="/chat/extras.css?v=1">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -64,8 +65,12 @@
   <main class="messages" id="messages"></main>
 
   <footer class="composer" id="composer">
+    <div class="x-panel" id="emojiPanel" hidden></div>
+    <div class="x-panel" id="quickPanel" hidden></div>
     <div class="bar" id="normalBar">
       <button class="round-btn plain" id="attachBtn" type="button" title="إرسال صورة" aria-label="إرسال صورة"><svg class="i"><use href="#i-clip"/></svg></button>
+      <button class="round-btn plain" id="emojiBtn" type="button" title="إيموجي" aria-label="إيموجي">😊</button>
+      <button class="round-btn plain" id="quickBtn" type="button" title="عبارات سريعة" aria-label="عبارات سريعة">⚡</button>
       <input type="file" id="imageInput" accept="image/*" hidden>
       <input type="text" id="textInput" placeholder="اكتب رسالة" dir="auto" autocomplete="off">
       <button class="round-btn send" id="sendBtn" type="button" title="إرسال" aria-label="إرسال" hidden><svg class="i"><use href="#i-send"/></svg></button>
@@ -79,8 +84,8 @@
 
 <script src="/chat/config.js"></script>
 <script src="/chat/session.js"></script>
-<script src="/chat/store.js?v=4"></script>
+<script src="/chat/store.js?v=5"></script>
 <script src="/chat/media.js"></script>
-<script src="/chat/chat.js?v=4"></script>
+<script src="/chat/chat.js?v=5"></script>
 </body>
 </html>

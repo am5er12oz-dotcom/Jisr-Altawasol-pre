@@ -1,2 +1,5 @@
 node_modules/
 .env
+cloudflared-windows-amd64.exe
+cloudflared-windows-amd64.exe
+backend/selected_signs.json

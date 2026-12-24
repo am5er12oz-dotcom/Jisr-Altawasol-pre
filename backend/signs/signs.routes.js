@@ -89,8 +89,7 @@ function convertSample(sm) {
   });
   const maxDur = Math.min(MAX_PLAY_MS, Math.max(950, Math.max(1, frames.length - 1) * MAX_STEP_MS));
   const rawDur = Number(sm && sm.duration) || (frames.length / 10) * 1000;
-  // ٣٥٠ بدل ٦٠٠: الإشارة القصيرة اللي مدتها الحقيقية ٠.٣ ثانية مش لازم تتمط لثانية
-  const dur = Math.max(350, Math.min(rawDur, maxDur));
+  const dur = Math.max(600, Math.min(rawDur, maxDur));
   const fps = frames.length > 1 ? Math.max(1, ((frames.length - 1) / dur) * 1000) : 30;
   return { fps: Math.round(fps * 100) / 100, frames };
 }
@@ -99,22 +98,6 @@ const handFrames = (c) => c.frames.filter((f) => f.l || f.r).length;
 // أفضل عيّنة للأفاتار: أكتر فريمات فيها إيد
 function bestSample(list) {
   return list.slice().sort((a, b) => handFrames(b) - handFrames(a) || b.frames.length - a.frames.length)[0];
-}
-
-// تسجيل فيه ٥ فريمات بس بيطلع خطوات مش حركة. بنولّد فريمات بينها (بنفس المدة الحقيقية)
-// عشان التشغيل يبقى ٢٤–٣٠ فريم/ثانية بدل ٤.
-function densify(frames, minN) {
-  const n = frames.length;
-  if (n < 2 || n >= minN) return frames;
-  const mixPts = (a, b, f) =>
-    a && b ? a.map((q, i) => [r3(q[0] + (b[i][0] - q[0]) * f), r3(q[1] + (b[i][1] - q[1]) * f), r3(q[2] + (b[i][2] - q[2]) * f)]) : f < 0.5 ? a : b;
-  const out = [];
-  for (let i = 0; i < minN; i++) {
-    const p = (i * (n - 1)) / (minN - 1);
-    const a = Math.floor(p), f = p - a, b = Math.min(a + 1, n - 1);
-    out.push({ l: mixPts(frames[a].l, frames[b].l, f), r: mixPts(frames[a].r, frames[b].r, f) });
-  }
-  return out;
 }
 
 
@@ -126,22 +109,33 @@ async function refresh(force) {
   if (!force && state.signs.length && Date.now() - state.at < 5 * 60 * 1000) return state;
   if (loading) return loading;
   loading = (async () => {
-    const docs = await Sign.find({}).sort({ no: 1 }).lean();
+    // ★ اتشال الترتيب: مونجو أطلس بيرفض أي sort أكبر من ٣٢ ميجا على مستندات الإشارات
+    // "Sort exceeded memory limit" وده اللي كان بيخلي /api/signs يفشل
+    const docs = await Sign.find({}).lean();
     const signs = [], empty = [];
+    const byWord = new Map();
     docs.forEach((d) => {
       const word = String(d.meaning || d.word || "").trim();
+      if (!word) return;
       const raw = Array.isArray(d.samples) ? d.samples : [];
       const conv = raw.map(convertSample).filter((c) => handFrames(c) >= 2);
-      if (!word || !conv.length) { if (word) empty.push(word); return; }
+      // بنستبعد أي تسجيل مفيهوش إيد في ٣ فريمات على الأقل (تسجيل بايظ)
+      const good = raw.filter((x) => x && Array.isArray(x.frames) && x.frames.filter((f) => f && Array.isArray(f.hands) && f.hands.length).length >= 3);
+      if (!conv.length || !good.length) { empty.push(word); return; }
       const best = bestSample(conv);
-      const realDur = Math.max(1, ((best.frames.length - 1) / (best.fps || 30)) * 1000);
-      const smooth = densify(best.frames, 24);
-      signs.push({
+      const entry = {
         id: String(d._id), word, aliases: Array.isArray(d.aliases) ? d.aliases.map(String) : [],
-        clip: { fps: Math.round((((smooth.length - 1) / realDur) * 1000) * 100) / 100, frames: smooth },
-        feats: raw.filter((x) => x && Array.isArray(x.frames) && x.frames.length >= 2).map((x) => resample(x.frames, 30)),
-      });
+        clip: { fps: best.fps, frames: best.frames },
+        feats: good.map((x) => resample(x.frames, 30)),
+      };
+      // الكلمة اللي متسجلة أكتر من مرة في القاعدة بتتدمج في إشارة واحدة
+      const prev = byWord.get(word);
+      if (prev) {
+        prev.feats.push(...entry.feats);
+        if (entry.clip.frames.length > prev.clip.frames.length) prev.clip = entry.clip;
+      } else byWord.set(word, entry);
     });
+    byWord.forEach((v) => signs.push(v));
     state = { at: Date.now(), signs, empty };
     return state;
   })().finally(() => { loading = null; });
@@ -149,10 +143,6 @@ async function refresh(force) {
 }
 
 // ---------- المطابقة (نفس أسلوب صفحة التسجيل القديمة) ----------
-// شكل الإيد (٢١ نقطة بالنسبة للرسغ، مقياس الإيد) + مكان الكوع والرسغ في مساحة الجسم.
-// شيلنا الـ rel المبني على الوش: كان بيقع لأصفار كل مرة الوش مش متشاف،
-// فمسافة التسجيل الجديد كانت بتتضخم ومحدش بيعرف يتعرف. الرسم ده ثابت على الاتنين.
-const HAND_DIMS = 21 * 2; // 42
 function feat(frame) {
   const v = [];
   const slots = { Left: null, Right: null };
@@ -163,8 +153,11 @@ function feat(frame) {
     const h = slots[k];
     if (h) {
       for (const q of h.p) v.push(q[0], q[1]);
+      for (let i = 0; i < 6; i++) {
+        if (h.rel && h.rel[i]) v.push(h.rel[i][0], h.rel[i][1]); else v.push(0, 0);
+      }
     } else {
-      for (let i = 0; i < HAND_DIMS; i++) v.push(0);
+      for (let i = 0; i < 54; i++) v.push(0);
     }
   }
   const P = frame && frame.pose;
@@ -222,6 +215,41 @@ function variants(frames) {
   return [frames, swapLabels(frames), m, swapLabels(m)].map((v) => resample(v, 30));
 }
 
+// ---------- اختبار ذاتي: كل تسجيل بيدور على نفسه وسط باقي القاعدة ----------
+// بيديك نسبة الدقة لكل كلمة. لو كلمة نسبتها واطية يبقى محتاجة إعادة تسجيل.
+router.get("/selftest", async (req, res) => {
+  try {
+    const st = await refresh();
+    let ok = 0, tot = 0;
+    const rows = [];
+    for (const sg of st.signs) {
+      let wOk = 0, wTot = 0;
+      for (let i = 0; i < sg.feats.length; i++) {
+        const q = sg.feats[i];
+        let best = 1e18, bestWord = null;
+        for (const s2 of st.signs) {
+          let d = 1e18;
+          for (let j = 0; j < s2.feats.length; j++) {
+            if (s2 === sg && j === i) continue;
+            const v = dtw(q, s2.feats[j], 8);
+            if (v < d) d = v;
+          }
+          if (d < best) { best = d; bestWord = s2.word; }
+        }
+        wTot++; tot++;
+        if (bestWord === sg.word) { wOk++; ok++; }
+      }
+      rows.push({ word: sg.word, samples: wTot, correct: wOk, pct: wTot ? Math.round((100 * wOk) / wTot) : 0 });
+    }
+    rows.sort((a, b) => a.pct - b.pct || a.word.localeCompare(b.word));
+    res.json({
+      totalSamples: tot, correct: ok,
+      accuracy: tot ? Math.round((100 * ok) / tot) : 0,
+      words: rows,
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // ---------- المسارات ----------
 router.get("/status", async (req, res) => {
   try {
@@ -254,49 +282,11 @@ router.post("/recognize", async (req, res) => {
     });
     scores.sort((a, b) => a.score - b.score);
     if (!scores.length) return res.json({ best: null, sure: false, top: [] });
-    const sure = scores.length < 2 ? true : scores[0].score < scores[1].score * 0.85;
+    // الثقة = قد إيه الأول بعيد عن التاني. الفرق أقل من ١٥٪ يبقى مش متأكدين
+    const MARGIN = 0.15;
+    const sure = scores.length < 2 ? true : (scores[1].score - scores[0].score) / scores[1].score >= MARGIN;
     res.json({ best: scores[0].meaning, sure, top: scores.slice(0, 3) });
   } catch (e) { res.status(500).json({ error: "حصل خطأ، حاول تاني" }); }
-});
-
-// تقييم سريع (leave-one-out): كل تسجيل محفوظ بيتقارن بباقي التسجيلات،
-// فبتشوفي دقة المطابقة والكلمات اللي بتتلخبط في بعض — من غير ما تعملي أي تسجيل جديد.
-router.get("/eval", async (req, res) => {
-  try {
-    const st = await refresh(true);
-    let correct = 0, total = 0;
-    const confusions = {};
-    const perSign = [];
-    // for..of + setImmediate: الحساب ده تقيل (كل تسجيل بيتقارن بكل التسجيلات)
-    // وبنعمل yield بين كلمة وكلمة عشان السيرفر ميعلقش باقي الطلبات.
-    for (const sg of st.signs) {
-      let ok = 0;
-      for (let qi = 0; qi < sg.feats.length; qi++) {
-        const q = sg.feats[qi];
-        let best = { word: null, score: 1e18 };
-        for (const other of st.signs) {
-          for (let fi = 0; fi < other.feats.length; fi++) {
-            if (other.id === sg.id && fi === qi) continue; // من غير ما نقارن التسجيل بنفسه
-            const d = dtw(q, other.feats[fi], 8);
-            if (d < best.score) best = { word: other.word, score: d };
-          }
-        }
-        total++;
-        if (best.word === sg.word) { correct++; ok++; }
-        else {
-          const key = sg.word + " → " + best.word;
-          confusions[key] = (confusions[key] || 0) + 1;
-        }
-      }
-      perSign.push({ word: sg.word, samples: sg.feats.length, ok });
-      await new Promise((r) => setImmediate(r));
-    }
-    res.json({
-      total, correct,
-      accuracy: total ? Math.round((correct / total) * 1000) / 10 : 0,
-      perSign, confusions,
-    });
-  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 router.get("/:id", async (req, res) => {
